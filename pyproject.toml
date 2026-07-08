@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "biomni-eval-single-anndata"
+version = "0.1.0"
+description = "Importable `eval_single_anndata` module for Biomni (UCE / Universal Cell Embeddings)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = { text = "MIT" }
+authors = [{ name = "Biomni port" }]
+dependencies = [
+    # UCE, packaged for PyPI. Loose pins (unlike the repo's requirements.txt,
+    # which pins numpy==1.26.4 / torch==2.1.1 / scanpy==1.10.2 and therefore
+    # conflicts with the Biomni environment).
+    "uce-model>=0.1.4",
+    "torch",
+    "numpy",
+    "scipy",
+    "pandas",
+    "tqdm",
+    "scanpy",
+    "accelerate",
+    "requests",
+    "urllib3",
+    "gdown",
+]
+
+[project.urls]
+Upstream = "https://github.com/snap-stanford/UCE"
+Upstream-PyPI = "https://pypi.org/project/uce-model/"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["eval_single_anndata"]
+
+[tool.uv]
+package = true

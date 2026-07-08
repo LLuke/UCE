@@ -1,66 +1,101 @@
-# Universal Cell Embeddings
+# biomni-eval-single-anndata
 
-This repo includes a PyTorch [HuggingFace Accelerator](https://huggingface.co/docs/accelerate/package_reference/accelerator) implementation of the UCE model, to be used to embed individual anndata datasets.
+Importable `eval_single_anndata` module for Biomni, backed by UCE (Universal
+Cell Embeddings).
 
-## Installation
+| | |
+|---|---|
+| **Upstream project** | UCE — https://github.com/snap-stanford/UCE |
+| **Upstream distribution** | `uce-model` 0.1.4 on PyPI (the packaged UCE) |
+| **Provides module** | `eval_single_anndata` (top-level), with `main` and `parse_args_uce` |
+| **Upstream license** | MIT (see `LICENSE`) |
+| **Used by** | `biomni.tool.genomics.get_uce_embeddings_scRNA` |
 
-```
-pip install -r requirements.txt
-```
+## Why it had to be ported
 
-## Embedding a new dataset
+Biomni's tool does:
 
-To generate an embedding for a new single-cell RNA sequencing dataset in the AnnData format, use the `eval_single_anndata.py` script.
-
-```
-python eval_single_anndata.py --adata_path {path_to_anndata} --dir {output_dir} --species {species} --model_loc {model_loc} --batch_size {batch_size}
-```
-
-where
-- `adata_path`: a h5ad file. The `.X` slot of the file should be scRNA-seq counts. The `.var_names` slot should correspond to gene names, *not ENSEMBLIDs*.
-- `dir`: the working directory in which intermediate and final output files will be saved to skip repeated processing of the same dataset.
-- `species`: the species of the dataset you are embedding.
-- `model_loc`: the location of the model weights `.torch` file.
-- `batch_size`: the per GPU batch size. For the 33 layer model, on a 80GB GPU, you should use 25. For a 4 layer model on the same GPU, you can use 100.
-
-For a sample output on the 10k pbmc dataset, run
-```
-python eval_single_anndata.py
-```
-All necessary model files will be downloaded automatically.
-
-
-**Note**: This script makes use of additional files, which are described in the code documentation. These are downloaded automatically unless already present in the working directory. The script defaults to the pretrained 4-layer model. For running the pretrained 33-layer model from the paper, please download using this [link](https://figshare.com/articles/dataset/Universal_Cell_Embedding_Model_Files/24320806?file=43423236) and set `--nlayers 33`.
-
-## Output
-
-Final evaluated AnnData: `dir/{dataset_name}.h5ad`. This AnnData will be 
-identical to the proccessed input anndata, but have UCE embeddings added in the `.obsm["X_uce"]` slot.
-
-Please see documentation for information on additional output files. All 
-outputs from `eval_single_anndata.py` are stored in the `dir` directory.
-
-## Data
-
-You can download processed datasets used in the papere [here](https://drive.google.com/drive/folders/1f63fh0ykgEhCrkd_EVvIootBw7LYDVI7?usp=drive_link)
-
-**Note:** These datasets were embedded using the 33 layer model. Embeddings for the 33 layer model are not compatible with embeddings from the 4 layer model.
-
-## Citing
-
-If you find our paper and code useful, please consider citing the [preprint](https://www.biorxiv.org/content/10.1101/2023.11.28.568918v1):
-
-```
-@article{rosen2023universal,
-  title={Universal Cell Embeddings: A Foundation Model for Cell Biology},
-  author={Rosen, Yanay and Roohani, Yusuf and Agrawal, Ayush and Samotorcan, Leon and Consortium, Tabula Sapiens and Quake, Stephen R and Leskovec, Jure},
-  journal={bioRxiv},
-  pages={2023--11},
-  year={2023},
-  publisher={Cold Spring Harbor Laboratory}
-}
+```python
+from eval_single_anndata import main, parse_args_uce
+parsed_args = parse_args_uce(custom_args)   # custom_args: list[str]
+main(parsed_args, accelerator)
 ```
 
-## Analyses
+Upstream provides neither of those names in that shape:
 
-Please see the [reproduce repo](https://github.com/yhr91/uce_reproduce/tree/master) for analyses figures and datasets from the paper.
+* the repository ships `eval_single_anndata.py` as a **script** at the root —
+  it does `from evaluate import AnndataProcessor`, a sibling module that only
+  exists inside the checkout, so the file cannot be imported as a module;
+* the PyPI packaging (`uce-model`) moves it to `uce.eval_single_anndata` and
+  gives it a zero-argument `main()` that parses `sys.argv` itself — there is
+  no `parse_args_uce` anywhere in the upstream history (checked across every
+  revision of the file, 2023-10-16 → 2023-10-20, and `uce-model` 0.1.2–0.1.4).
+
+Biomni's own source flags this tool as *"TODO: the environment is not ready for
+this tool"*, so the import has never worked upstream.
+
+## What the port changes
+
+A thin adapter, upstream logic untouched:
+
+* `parse_args_uce(argv)` — parses an explicit argument list with the upstream
+  `parser` object (the same one the `uce-eval-single-anndata` console script
+  uses), so `--adata_path`, `--dir`, `--species`, `--model_loc`,
+  `--batch_size`, … behave exactly as upstream.
+* `main(args, accelerator)` — the upstream `main()` body, taking the parsed
+  arguments and an `accelerate.Accelerator` instead of reading `sys.argv`:
+  `AnndataProcessor(args, accelerator)` → `preprocess_anndata()` →
+  `generate_idxs()` → `run_evaluation()`.
+
+Dependency pins are relaxed: upstream's `requirements.txt` pins
+`numpy==1.26.4`, `torch==2.1.1`, `scanpy==1.10.2`, `accelerate==0.24.0`,
+`requests==2.25.1`, `urllib3==1.26.6` — all incompatible with the Biomni
+environment (NumPy 2.1, torch 2.16, requests 2.34). The PyPI `uce-model`
+distribution already declares loose pins, so no code patch is needed for
+that.
+
+## Install
+
+This subproject is an independent uv project: it has its own `pyproject.toml`,
+its own `uv.lock` (checked in alongside the source) and its own `.venv`.
+
+Standalone:
+
+```bash
+cd subprojects/eval-single-anndata
+uv sync --frozen      # reproduce the checked-in uv.lock exactly
+uv run python -c "from eval_single_anndata import main, parse_args_uce; print('ok')"
+```
+
+Into the Biomni environment — the root project declares this subproject as an
+editable path source in its `full` extra:
+
+```bash
+uv sync --extra full
+```
+
+## Verify
+
+```bash
+uv run python -c "
+from eval_single_anndata import main, parse_args_uce
+args = parse_args_uce(['--adata_path', 'x.h5ad', '--dir', '/tmp/uce', '--species', 'human'])
+print('parsed:', vars(args))
+"
+```
+
+## Runtime notes
+
+* The model weights (`all_tokens.torch`, protein embeddings, species offsets)
+  are downloaded on first use and cached in the working directory.
+* UCE expects a CUDA GPU with 8 GB+ VRAM for the 33-layer model; the 4-layer
+  model is lighter. On CPU it works but is slow.
+
+## What is *not* verified
+
+The adapter's **argument parsing and importability are verified**
+(`parse_args_uce` returns the expected namespace, `main` is importable), but
+`main()` has **not been executed end-to-end**: that requires the UCE model
+weights (downloaded on first use), an `.h5ad` input and a CUDA GPU. The
+upstream `uce/eval_single_anndata.py` logic itself is unchanged — the adapter
+only removes the `sys.argv` reading.
